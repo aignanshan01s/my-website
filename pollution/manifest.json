@@ -1,0 +1,17 @@
+{
+  "name": "汙染隨手報：工廠汙染檢舉",
+  "short_name": "汙染隨手報",
+  "description": "看到工廠汙染，三步拍照檢舉。免註冊、可匿名、沒網路也能先存。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b1410",
+  "theme_color": "#0b1410",
+  "lang": "zh-Hant",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

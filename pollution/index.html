@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>汙染隨手報</title>
+<meta name="description" content="看到工廠汙染，三步拍照檢舉：拍照、確認位置、選類型送出。免註冊、可匿名、沒網路也能先存。">
+<meta name="theme-color" content="#0b1410">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="汙染隨手報">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<style>
+:root {
+  --bg: #f2f4f1; --panel: #ffffff; --ink: #121a15; --muted: #4d5a52; --line: #d3dbd5;
+  --accent: #0d7a55; --accent-ink: #ffffff; --accent-soft: #dff1e8;
+  --warn: #a35a00; --warn-soft: #fff1d6; --danger: #c0352b;
+  --pending: #a35a00; --forwarded: #1d5fc4; --closed: #1f7a45;
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --safe-b: env(safe-area-inset-bottom); --safe-t: env(safe-area-inset-top);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1411; --panel: #18211c; --ink: #eaf1ec; --muted: #a8b6ad; --line: #2c3a32;
+    --accent: #3fcf95; --accent-ink: #062016; --accent-soft: #173327;
+    --warn: #f0b35a; --warn-soft: #3a2c13; --danger: #ff7a6e;
+    --pending: #f0b35a; --forwarded: #7fb0ff; --closed: #5fd08f;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 18px/1.55 var(--font); -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.screen { position: fixed; inset: 0; display: none; flex-direction: column; }
+.screen.on { display: flex; }
+.hide { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* ---------- 通用按鈕 ---------- */
+.btn-primary {
+  display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%;
+  min-height: 64px; border: 0; border-radius: 18px; background: var(--accent); color: var(--accent-ink);
+  font-size: 22px; font-weight: 700; letter-spacing: .06em;
+}
+.btn-primary:disabled { opacity: .4; }
+.btn-primary:active { transform: scale(.98); }
+.btn-ghost {
+  min-height: 52px; padding: 0 18px; border-radius: 14px; border: 1.5px solid var(--line);
+  background: var(--panel); font-size: 18px; font-weight: 500;
+}
+.btn-link { background: none; border: 0; color: var(--muted); text-decoration: underline; font-size: 16px; padding: 12px; min-height: 48px; }
+.icon-btn { width: 52px; height: 52px; border-radius: 50%; border: 0; display: grid; place-items: center; background: rgba(0,0,0,.45); color: #fff; }
+.icon-btn svg { width: 26px; height: 26px; }
+
+/* ---------- 頁首 / 步驟 ---------- */
+.top { display: flex; align-items: center; gap: 10px; padding: calc(10px + var(--safe-t)) 14px 10px; }
+.top h1 { flex: 1; margin: 0; font-size: 20px; text-align: center; }
+.top .spacer { width: 52px; }
+.steps { display: flex; gap: 6px; justify-content: center; margin-top: 4px; }
+.steps i { width: 26px; height: 6px; border-radius: 3px; background: var(--line); }
+.steps i.on { background: var(--accent); }
+.page .top .icon-btn { background: var(--panel); color: var(--ink); border: 1.5px solid var(--line); }
+.bottom { padding: 12px 16px calc(14px + var(--safe-b)); display: grid; gap: 10px; background: var(--bg); }
+
+/* ---------- 第 1 步：相機 ---------- */
+#s-cam { background: #000; color: #fff; }
+#viewfinder { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #111; }
+.cam-top { position: relative; z-index: 2; padding: calc(10px + var(--safe-t)) 12px 0; display: grid; gap: 8px; }
+.cam-top-row { display: flex; align-items: center; gap: 10px; }
+.cam-title { flex: 1; text-align: center; font-weight: 700; font-size: 19px; text-shadow: 0 1px 4px #000; }
+.cam-title small { display: block; font-weight: 400; font-size: 14px; opacity: .9; }
+.cam-top .steps i { background: rgba(255,255,255,.35); } .cam-top .steps i.on { background: #fff; }
+.safety-chip {
+  justify-self: center; display: flex; gap: 8px; align-items: center; max-width: 100%;
+  background: rgba(255, 196, 0, .95); color: #231a00; border: 0; border-radius: 999px; padding: 8px 14px;
+  font-size: 15px; font-weight: 700;
+}
+.gps-chip { justify-self: center; font-size: 14px; background: rgba(0,0,0,.5); padding: 4px 12px; border-radius: 999px; }
+.gps-chip.ok::before { content: "● "; color: #4be39a; }
+.gps-chip.wait::before { content: "● "; color: #ffc400; }
+.gps-chip.bad::before { content: "● "; color: #ff6b5e; }
+.cam-fill { flex: 1; position: relative; z-index: 1; pointer-events: none; }
+.cam-bottom {
+  position: relative; z-index: 2; padding: 10px 14px calc(16px + var(--safe-b));
+  background: linear-gradient(to top, rgba(0,0,0,.85), rgba(0,0,0,.55) 70%, rgba(0,0,0,0)); display: grid; gap: 12px;
+}
+.tip {
+  justify-self: center; display: flex; align-items: center; gap: 10px; border: 0; color: #fff;
+  background: rgba(255,255,255,.16); border-radius: 14px; padding: 10px 14px; font-size: 17px; max-width: 100%;
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+.tip b { color: #7cf0bd; }
+.tip .next-tip { opacity: .7; font-size: 14px; white-space: nowrap; }
+.mode { justify-self: center; display: flex; background: rgba(255,255,255,.14); border-radius: 999px; padding: 4px; }
+.mode button { border: 0; background: none; color: #fff; padding: 8px 20px; min-height: 42px; border-radius: 999px; font-size: 17px; font-weight: 700; }
+.mode button[aria-pressed="true"] { background: #fff; color: #000; }
+.shutter-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; }
+.thumbs { display: flex; align-items: center; min-height: 64px; }
+.thumbs button { position: relative; width: 60px; height: 60px; padding: 0; border: 2px solid #fff; border-radius: 12px; overflow: hidden; background: #333; }
+.thumbs img, .thumbs video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumbs .count { position: absolute; right: -2px; top: -2px; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 700; border-radius: 0 10px 0 8px; padding: 0 6px; }
+.shutter {
+  width: 88px; height: 88px; border-radius: 50%; border: 5px solid #fff; background: rgba(255,255,255,.2);
+  display: grid; place-items: center; position: relative; padding: 0;
+}
+.shutter::after { content: ""; width: 68px; height: 68px; border-radius: 50%; background: #fff; transition: all .15s; }
+.shutter.video::after { background: #ff3b30; }
+.shutter.rec::after { width: 34px; height: 34px; border-radius: 8px; background: #ff3b30; }
+.shutter:disabled { opacity: .35; }
+.shutter svg { position: absolute; inset: -5px; width: 88px; height: 88px; transform: rotate(-90deg); }
+.next {
+  justify-self: end; min-height: 60px; padding: 0 18px; border: 0; border-radius: 16px;
+  background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 20px; display: flex; align-items: center; gap: 4px;
+}
+.next:disabled { background: rgba(255,255,255,.18); color: rgba(255,255,255,.6); }
+.limits { text-align: center; font-size: 14px; opacity: .85; }
+.rec-timer { position: absolute; z-index: 3; top: calc(150px + var(--safe-t)); left: 50%; transform: translateX(-50%); background: #ff3b30; color: #fff; font-weight: 700; padding: 6px 16px; border-radius: 999px; font-size: 20px; font-variant-numeric: tabular-nums; }
+.flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 5; transition: opacity .25s; }
+.flash.go { opacity: .7; transition: none; }
+.fallback { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; padding: 160px 24px 280px; text-align: center; }
+.fallback p { margin: 0 0 16px; color: #ddd; }
+.fallback .btn-primary { margin-bottom: 10px; }
+.fallback .btn-ghost { background: rgba(255,255,255,.1); color: #fff; border-color: rgba(255,255,255,.3); width: 100%; }
+
+/* ---------- 第 2 步：地圖 ---------- */
+#map { flex: 1; position: relative; background: #cfd8d2; }
+.pin { position: absolute; left: 50%; top: 50%; z-index: 500; pointer-events: none; transform: translate(-50%, -100%); }
+.pin svg { width: 52px; height: 52px; filter: drop-shadow(0 3px 3px rgba(0,0,0,.4)); }
+.pin-dot { position: absolute; left: 50%; top: 50%; z-index: 499; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: rgba(0,0,0,.5); pointer-events: none; }
+.map-hint { position: absolute; z-index: 600; left: 12px; right: 12px; top: 12px; background: var(--panel); border-radius: 14px; padding: 10px 14px; font-size: 16px; box-shadow: 0 2px 10px rgba(0,0,0,.2); text-align: center; }
+.recenter { position: absolute; z-index: 600; right: 12px; bottom: 16px; min-height: 52px; border-radius: 26px; padding: 0 16px; border: 0; background: var(--panel); color: var(--ink); box-shadow: 0 2px 10px rgba(0,0,0,.25); font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+.recenter svg { width: 22px; height: 22px; }
+.loc-card { display: grid; gap: 4px; font-size: 16px; background: var(--panel); border-radius: 16px; padding: 12px 16px; border: 1px solid var(--line); }
+.loc-card .row { display: flex; justify-content: space-between; gap: 10px; }
+.loc-card .row span:first-child { color: var(--muted); }
+.loc-card .mono { font-variant-numeric: tabular-nums; }
+.moved { color: var(--warn); font-weight: 700; }
+
+/* ---------- 第 3 步：類型 ---------- */
+.scroll { flex: 1; overflow-y: auto; padding: 4px 16px 16px; -webkit-overflow-scrolling: touch; }
+.q { font-size: 22px; font-weight: 700; margin: 6px 4px 12px; }
+.types { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.type {
+  display: grid; justify-items: center; gap: 6px; padding: 16px 8px 14px; min-height: 128px;
+  border-radius: 20px; border: 2.5px solid var(--line); background: var(--panel); font-size: 19px; font-weight: 700;
+}
+.type svg { width: 58px; height: 58px; color: var(--accent); }
+.type[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 3px var(--accent) inset; }
+.type[aria-checked="true"]::after { content: "✓ 已選"; font-size: 14px; color: var(--accent); }
+details.more { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
+details.more summary { padding: 14px 16px; font-size: 18px; list-style: none; display: flex; justify-content: space-between; min-height: 56px; align-items: center; }
+details.more summary::after { content: "＋"; color: var(--muted); }
+details.more[open] summary::after { content: "－"; }
+details.more textarea { width: calc(100% - 32px); margin: 0 16px 16px; min-height: 110px; font: inherit; font-size: 17px; padding: 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--bg); color: var(--ink); resize: vertical; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 12px; }
+.chips button { border: 1.5px solid var(--line); background: var(--bg); border-radius: 999px; padding: 6px 12px; font-size: 15px; min-height: 40px; }
+.anon { display: flex; gap: 10px; align-items: flex-start; margin: 16px 4px 0; color: var(--muted); font-size: 15px; }
+.anon svg { flex: none; width: 22px; height: 22px; margin-top: 2px; color: var(--accent); }
+.summary-line { font-size: 15px; color: var(--muted); text-align: center; }
+
+/* ---------- 完成 ---------- */
+.done { flex: 1; overflow-y: auto; display: grid; align-content: center; justify-items: center; gap: 14px; padding: calc(24px + var(--safe-t)) 22px 20px; text-align: center; }
+.done .big-icon { width: 84px; height: 84px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
+.done .big-icon.wait { background: var(--warn-soft); color: var(--warn); }
+.done .big-icon svg { width: 46px; height: 46px; }
+.done h2 { margin: 0; font-size: 26px; }
+.done p { margin: 0; color: var(--muted); }
+.case-box { width: 100%; background: var(--panel); border: 2px dashed var(--line); border-radius: 18px; padding: 14px; }
+.case-box .label { font-size: 15px; color: var(--muted); }
+.case-id { font: 700 34px/1.3 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .08em; user-select: all; }
+.copy-btn { margin-top: 6px; }
+
+/* ---------- 我的檢舉 ---------- */
+.lookup { display: flex; gap: 8px; margin: 4px 0 16px; }
+.lookup input { flex: 1; min-width: 0; min-height: 54px; font: 600 20px ui-monospace, Menlo, monospace; letter-spacing: .05em; text-transform: uppercase; padding: 0 14px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--panel); color: var(--ink); }
+.lookup button { min-height: 54px; }
+.case { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; }
+.case-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.case-head b { font: 700 19px ui-monospace, Menlo, monospace; letter-spacing: .04em; }
+.case .meta { font-size: 15px; color: var(--muted); margin-top: 2px; }
+.badge { flex: none; font-size: 15px; font-weight: 700; border-radius: 999px; padding: 3px 12px; border: 1.5px solid currentColor; }
+.badge.pending { color: var(--pending); } .badge.forwarded { color: var(--forwarded); } .badge.closed { color: var(--closed); }
+.badge.queued { color: var(--muted); border-style: dashed; }
+.timeline { list-style: none; margin: 10px 0 0; padding: 0 0 0 4px; font-size: 15px; }
+.timeline li { position: relative; padding: 0 0 8px 20px; border-left: 2px solid var(--line); }
+.timeline li:last-child { border-left-color: transparent; }
+.timeline li::before { content: ""; position: absolute; left: -7px; top: 5px; width: 12px; height: 12px; border-radius: 50%; background: var(--line); }
+.timeline li.reached::before { background: var(--accent); }
+.timeline li.todo { color: var(--muted); }
+.timeline .t { color: var(--muted); font-size: 13px; }
+.section-title { font-size: 17px; font-weight: 700; margin: 20px 4px 10px; color: var(--muted); }
+.empty { text-align: center; color: var(--muted); padding: 24px 8px; }
+.card-note { background: var(--warn-soft); border-radius: 16px; padding: 14px 16px; font-size: 16px; }
+.card-note h3 { margin: 0 0 6px; font-size: 17px; }
+.card-note ul { margin: 0; padding-left: 20px; }
+.toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 12px 16px; font-size: 16px; }
+.toggle input { width: 28px; height: 28px; accent-color: var(--accent); }
+
+/* ---------- 對話框 / 檢視 / 提示 ---------- */
+.sheet-bg { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.6); display: flex; align-items: flex-end; justify-content: center; }
+.sheet { width: 100%; max-width: 560px; background: var(--panel); color: var(--ink); border-radius: 24px 24px 0 0; padding: 22px 20px calc(18px + var(--safe-b)); display: grid; gap: 14px; max-height: 92vh; overflow-y: auto; }
+.sheet h2 { margin: 0; font-size: 24px; display: flex; gap: 10px; align-items: center; }
+.sheet ul { margin: 0; padding-left: 4px; list-style: none; display: grid; gap: 10px; }
+.sheet li { display: flex; gap: 12px; align-items: flex-start; font-size: 18px; }
+.sheet li span:first-child { flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--warn-soft); display: grid; place-items: center; font-size: 18px; }
+.viewer { position: fixed; inset: 0; z-index: 1000; background: #000; display: flex; flex-direction: column; }
+.viewer .media { flex: 1; display: grid; place-items: center; overflow: hidden; }
+.viewer img, .viewer video { max-width: 100%; max-height: 100%; }
+.viewer .bar { display: flex; gap: 10px; padding: 12px 14px calc(14px + var(--safe-b)); align-items: center; justify-content: space-between; color: #fff; }
+.viewer .bar .btn-ghost { background: transparent; color: #fff; border-color: rgba(255,255,255,.35); }
+.viewer .del { color: #ff8a80 !important; border-color: #ff8a80 !important; }
+.viewer .strip { display: flex; gap: 8px; padding: 8px 14px; overflow-x: auto; }
+.viewer .strip button { flex: none; width: 56px; height: 56px; padding: 0; border-radius: 10px; overflow: hidden; border: 2px solid transparent; background: #222; }
+.viewer .strip button.on { border-color: #fff; }
+.viewer .strip img, .viewer .strip video { width: 100%; height: 100%; object-fit: cover; }
+.toast { position: fixed; z-index: 2000; left: 50%; bottom: calc(120px + var(--safe-b)); transform: translateX(-50%); background: #111; color: #fff; padding: 12px 20px; border-radius: 14px; font-size: 17px; box-shadow: 0 6px 20px rgba(0,0,0,.35); max-width: 90vw; text-align: center; }
+.net-bar { position: fixed; z-index: 1500; left: 0; right: 0; top: 0; padding: calc(4px + var(--safe-t)) 12px 4px; background: #5a4300; color: #fff; text-align: center; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<!-- ====== 第 1 步：拍照 ====== -->
+<section class="screen on" id="s-cam" aria-label="第 1 步：拍照或錄影">
+  <video id="viewfinder" playsinline muted autoplay></video>
+  <div class="fallback hide" id="cam-fallback">
+    <div>
+      <p id="fallback-msg">無法直接開啟相機。<br>請按下面按鈕拍照或選擇照片。</p>
+      <button class="btn-primary" id="btn-file">開啟相機 / 選照片</button>
+      <button class="btn-ghost" id="btn-demo">用示範照片（測試用）</button>
+    </div>
+  </div>
+  <input type="file" id="file-in" accept="image/*,video/*" capture="environment" multiple class="sr" tabindex="-1">
+  <div class="cam-top">
+    <div class="cam-top-row">
+      <button class="icon-btn" id="btn-mine" aria-label="我的檢舉／查進度">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 4h6M9 4a2 2 0 0 0-2 2H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-1a2 2 0 0 0-2-2M8 12h8M8 16h5"/></svg>
+      </button>
+      <div class="cam-title">拍下汙染現場<small>第 1 步，共 3 步</small></div>
+      <button class="icon-btn" id="btn-help" aria-label="安全提醒">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>
+      </button>
+    </div>
+    <div class="steps"><i class="on"></i><i></i><i></i></div>
+    <button class="safety-chip" id="safety-chip">⚠ 在廠外拍就好，不要進入廠區</button>
+    <div class="gps-chip wait" id="gps-chip">定位中…</div>
+  </div>
+  <div class="cam-fill"></div>
+  <div class="rec-timer hide" id="rec-timer">● 0:00 / 0:15</div>
+  <div class="cam-bottom">
+    <button class="tip" id="tip" aria-live="polite"></button>
+    <div class="mode" role="group" aria-label="拍攝模式">
+      <button id="mode-photo" aria-pressed="true">照片</button>
+      <button id="mode-video" aria-pressed="false">影片</button>
+    </div>
+    <div class="shutter-row">
+      <div class="thumbs" id="thumbs"></div>
+      <button class="shutter" id="shutter" aria-label="拍照">
+        <svg viewBox="0 0 88 88" class="hide" id="ring"><circle cx="44" cy="44" r="41" fill="none" stroke="#ff3b30" stroke-width="5" stroke-dasharray="257.6" stroke-dashoffset="257.6" id="ring-c"/></svg>
+      </button>
+      <button class="next" id="btn-next1" disabled>下一步 ›</button>
+    </div>
+    <div class="limits" id="limits">照片 0/5　影片 0/1（最長 15 秒）</div>
+    <button class="btn-link hide" id="btn-skip" style="color:#ddd;justify-self:center;padding:0 12px;min-height:36px">現場拍不到（例如只有臭味）？跳過</button>
+  </div>
+  <div class="flash" id="flash"></div>
+</section>
+
+<!-- ====== 第 2 步：位置 ====== -->
+<section class="screen page" id="s-loc" aria-label="第 2 步：確認位置">
+  <div class="top">
+    <button class="icon-btn" data-back aria-label="上一步"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <h1>汙染在哪裡？<div class="steps"><i class="on"></i><i class="on"></i><i></i></div></h1>
+    <span class="spacer"></span>
+  </div>
+  <div id="map">
+    <div class="map-hint" id="map-hint">拖動地圖，讓 <b>紅色針</b> 對準汙染的地方</div>
+    <div class="pin"><svg viewBox="0 0 24 24"><path fill="#e0352b" stroke="#fff" stroke-width="1.5" d="M12 1.8a7.2 7.2 0 0 0-7.2 7.2c0 5.3 7.2 13.2 7.2 13.2s7.2-7.9 7.2-13.2A7.2 7.2 0 0 0 12 1.8z"/><circle cx="12" cy="9" r="2.8" fill="#fff"/></svg></div>
+    <div class="pin-dot"></div>
+    <button class="recenter" id="btn-recenter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>回到我的位置</button>
+  </div>
+  <div class="bottom">
+    <div class="loc-card">
+      <div class="row"><span>時間</span><span class="mono" id="loc-time">—</span></div>
+      <div class="row"><span>座標</span><span class="mono" id="loc-coord">—</span></div>
+      <div class="row"><span>GPS 精準度</span><span id="loc-acc">—</span></div>
+      <div class="moved hide" id="loc-moved"></div>
+    </div>
+    <button class="btn-primary" id="btn-next2">位置正確，下一步 ›</button>
+  </div>
+</section>
+
+<!-- ====== 第 3 步：類型 ====== -->
+<section class="screen page" id="s-type" aria-label="第 3 步：選擇汙染類型並送出">
+  <div class="top">
+    <button class="icon-btn" data-back aria-label="上一步"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <h1>是哪一種汙染？<div class="steps"><i class="on"></i><i class="on"></i><i class="on"></i></div></h1>
+    <span class="spacer"></span>
+  </div>
+  <div class="scroll">
+    <div class="types" role="radiogroup" aria-label="汙染類型" id="types"></div>
+    <details class="more" id="more">
+      <summary>補充說明（可不填）</summary>
+      <div class="chips" id="desc-chips"></div>
+      <textarea id="desc" maxlength="500" placeholder="例如：每天晚上 10 點後開始排、味道很臭、水是紅色的…"></textarea>
+    </details>
+    <div class="anon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+      <span>匿名送出：不需註冊，不會收集你的姓名、電話或手機資訊。照片已去除手機型號等隱藏資料。</span>
+    </div>
+  </div>
+  <div class="bottom">
+    <div class="summary-line" id="sum-line"></div>
+    <button class="btn-primary" id="btn-submit" disabled>請先選類型</button>
+  </div>
+</section>
+
+<!-- ====== 完成 ====== -->
+<section class="screen page" id="s-done" aria-label="送出結果">
+  <div class="done">
+    <div class="big-icon" id="done-icon"></div>
+    <h2 id="done-title">已送出</h2>
+    <p id="done-msg"></p>
+    <div class="case-box">
+      <div class="label">你的案件編號（查進度用）</div>
+      <div class="case-id" id="done-id">—</div>
+      <button class="btn-ghost copy-btn" id="btn-copy">複製編號</button>
+    </div>
+    <p style="font-size:15px">編號也存在這支手機的「我的檢舉」裡，不用另外記。</p>
+  </div>
+  <div class="bottom">
+    <button class="btn-primary" id="btn-again">完成</button>
+    <button class="btn-link" id="btn-track">查看處理進度</button>
+  </div>
+</section>
+
+<!-- ====== 我的檢舉 / 查進度 ====== -->
+<section class="screen page" id="s-mine" aria-label="我的檢舉與查進度">
+  <div class="top">
+    <button class="icon-btn" data-back aria-label="返回"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <h1>我的檢舉</h1>
+    <span class="spacer"></span>
+  </div>
+  <div class="scroll">
+    <form class="lookup" id="lookup">
+      <input id="lookup-in" placeholder="輸入案件編號" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="案件編號">
+      <button class="btn-ghost" type="submit">查詢</button>
+    </form>
+    <div id="lookup-out"></div>
+    <div id="mine-list"></div>
+    <div class="section-title">安全提醒</div>
+    <div class="card-note">
+      <ul>
+        <li>只在公共道路、田埂等廠外地方拍攝，<b>不要進入廠區</b>或翻牆。</li>
+        <li>有濃煙、怪味時，站在<b>上風處</b>並保持距離，不舒服就離開。</li>
+        <li>不要和廠方人員爭執；被阻擋時先離開，安全最重要。</li>
+        <li>緊急情況（火災、有人受傷）請直接撥 <b>119</b>；環保報案專線 <b>0800-066-666</b>。</li>
+      </ul>
+    </div>
+    <div class="section-title">測試用（原型）</div>
+    <label class="toggle"><span>模擬「沒有網路」<br><small style="color:var(--muted)">開啟後送出的案件會先存在手機，關閉後自動上傳</small></span><input type="checkbox" id="sim-offline"></label>
+    <p style="text-align:center"><a href="admin.html" style="color:var(--accent);font-size:16px">開啟後台（環保單位端）›</a></p>
+  </div>
+</section>
+
+<div class="net-bar hide" id="net-bar">目前沒有網路：可以照常拍照檢舉，會先存在手機，有網路自動送出</div>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

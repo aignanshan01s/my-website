@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>汙染隨手報．後台</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<style>
+:root {
+  --bg: #f3f5f4; --panel: #fff; --ink: #14201a; --muted: #56645c; --line: #d8e0db; --accent: #0d7a55;
+  --pending: #b26200; --forwarded: #1d5fc4; --closed: #1f7a45; --sel: #e6f4ed;
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 15px/1.5 var(--font); background: var(--bg); color: var(--ink); display: flex; flex-direction: column; }
+button, select, input { font: inherit; color: inherit; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header h1 { margin: 0; font-size: 19px; }
+header h1 small { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 8px; }
+.stats { display: flex; gap: 8px; flex-wrap: wrap; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 4px 12px; background: var(--bg); cursor: pointer; text-align: left; }
+.stat b { font-size: 20px; margin-left: 6px; font-variant-numeric: tabular-nums; }
+.stat[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink) inset; background: var(--panel); }
+.stat.pending b { color: var(--pending); } .stat.forwarded b { color: var(--forwarded); } .stat.closed b { color: var(--closed); }
+.grow { flex: 1; }
+.btn { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+.btn:hover { border-color: var(--muted); }
+.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.privacy { font-size: 13px; color: var(--muted); background: var(--sel); padding: 4px 10px; border-radius: 8px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 20px; align-items: center; border-bottom: 1px solid var(--line); background: var(--panel); }
+.filters select, .filters input { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--panel); }
+.filters input { min-width: 200px; }
+main { flex: 1; display: grid; grid-template-columns: minmax(420px, 1fr) 1fr; min-height: 0; }
+.list { overflow: auto; border-right: 1px solid var(--line); background: var(--panel); }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { position: sticky; top: 0; background: var(--bg); font-size: 13px; color: var(--muted); font-weight: 600; z-index: 1; cursor: pointer; user-select: none; white-space: nowrap; }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: #f7faf8; }
+tbody tr.sel { background: var(--sel); }
+td:nth-child(3), td:nth-child(4), td:nth-child(5), td:nth-child(6) { white-space: nowrap; }
+td.id { font-family: ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; }
+td .new { font-size: 11px; background: #ffe7b3; color: #6a4200; border-radius: 4px; padding: 0 5px; margin-left: 4px; }
+td.desc { color: var(--muted); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill { display: inline-block; border-radius: 999px; padding: 0 10px; font-size: 13px; font-weight: 700; border: 1.5px solid currentColor; white-space: nowrap; }
+.pill.pending { color: var(--pending); } .pill.forwarded { color: var(--forwarded); } .pill.closed { color: var(--closed); }
+.right { position: relative; min-height: 0; display: flex; flex-direction: column; }
+#map { flex: 1; min-height: 300px; }
+.legend { position: absolute; z-index: 500; left: 10px; bottom: 10px; background: var(--panel); border-radius: 8px; padding: 6px 10px; font-size: 13px; box-shadow: 0 1px 6px rgba(0,0,0,.2); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 10px; }
+.legend i:first-child { margin-left: 0; }
+.detail { position: absolute; inset: 0; z-index: 1001; background: var(--panel); overflow: auto; padding: 16px 20px 30px; display: none; }
+.detail.on { display: block; }
+.detail h2 { margin: 0; font: 700 22px ui-monospace, Menlo, monospace; display: flex; align-items: center; gap: 12px; }
+.detail .close { margin-left: auto; font: 14px var(--font); }
+.kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; margin: 14px 0; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; }
+.media { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.media figure { margin: 0; }
+.media img, .media video, .media .ph { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 8px; background: #dfe5e1; display: block; }
+.media .ph { display: grid; place-items: center; color: var(--muted); font-size: 13px; text-align: center; }
+.media figcaption { font-size: 11px; color: var(--muted); word-break: break-all; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; align-items: center; }
+.actions input { flex: 1; min-width: 180px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.hist { list-style: none; padding: 0; margin: 0; }
+.hist li { padding: 6px 0 6px 14px; border-left: 3px solid var(--line); margin-left: 4px; }
+.hist li .t { color: var(--muted); font-size: 13px; }
+h3 { font-size: 15px; margin: 18px 0 8px; color: var(--muted); }
+.empty { padding: 30px; text-align: center; color: var(--muted); }
+.warn { background: #fff4dd; border-radius: 8px; padding: 6px 10px; font-size: 13px; margin-top: 4px; }
+@media (max-width: 900px) {
+  main { grid-template-columns: 1fr; grid-template-rows: 45vh auto; }
+  .right { order: -1; }
+  .list { border-right: 0; }
+  .detail { position: fixed; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>汙染隨手報．案件後台<small>原型．假資料</small></h1>
+  <div class="stats" id="stats"></div>
+  <span class="grow"></span>
+  <span class="privacy">🔒 本系統不收集、不顯示檢舉人身分</span>
+  <button class="btn" id="exp-csv">匯出 Excel（CSV）</button>
+  <button class="btn" id="exp-geo">匯出 GeoJSON</button>
+</header>
+<div class="filters">
+  <select id="f-type" aria-label="類型"><option value="">全部類型</option></select>
+  <select id="f-area" aria-label="縣市"><option value="">全部縣市</option></select>
+  <select id="f-range" aria-label="期間">
+    <option value="">全部期間</option><option value="1">最近 24 小時</option><option value="7">最近 7 天</option><option value="30">最近 30 天</option>
+  </select>
+  <input id="f-q" type="search" placeholder="搜尋編號或說明" aria-label="搜尋">
+  <span class="grow"></span>
+  <span id="count" style="color:var(--muted)"></span>
+  <button class="btn" id="btn-refresh">重新整理</button>
+  <button class="btn" id="btn-reset" title="清除所有資料並重新產生假資料">重設示範資料</button>
+  <a class="btn" href="./" style="text-decoration:none">← 民眾端</a>
+</div>
+<main>
+  <div class="list">
+    <table>
+      <thead><tr>
+        <th data-sort="id">案件編號</th><th data-sort="status">狀態</th><th data-sort="type">類型</th>
+        <th data-sort="district">縣市</th><th data-sort="createdAt">現場時間 ▼</th><th>證據</th><th>說明</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty hide" id="empty" hidden>沒有符合條件的案件</div>
+  </div>
+  <div class="right">
+    <div id="map"></div>
+    <div class="legend"><i style="background:var(--pending)"></i>待處理<i style="background:var(--forwarded)"></i>已轉送<i style="background:var(--closed)"></i>結案</div>
+    <div class="detail" id="detail" role="region" aria-label="案件詳情"></div>
+  </div>
+</main>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="store.js"></script>
+<script>
+(() => {
+  const { Api, TYPES, STATUS, fmtTime, resetDemo } = window.PR;
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const COLORS = { pending: "#b26200", forwarded: "#1d5fc4", closed: "#1f7a45" };
+
+  let all = [], fStatus = "", sortKey = "createdAt", sortDir = -1, selId = null;
+  const urls = new Map(); // blob → objectURL 快取
+
+  for (const [k, t] of Object.entries(TYPES)) $("#f-type").insertAdjacentHTML("beforeend", `<option value="${k}">${t.label}</option>`);
+
+  const map = L.map("map").setView([23.75, 120.75], 8);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+  const layer = L.layerGroup().addTo(map);
+
+  function filtered() {
+    const ft = $("#f-type").value, fa = $("#f-area").value, fr = +$("#f-range").value, q = $("#f-q").value.trim().toLowerCase();
+    const since = fr ? Date.now() - fr * 86400e3 : 0;
+    return all.filter(r => (!fStatus || r.status === fStatus) && (!ft || r.type === ft) && (!fa || r.district === fa)
+      && (!since || new Date(r.createdAt) >= since)
+      && (!q || r.id.toLowerCase().includes(q) || (r.desc || "").toLowerCase().includes(q)))
+      .sort((a, b) => String(a[sortKey]).localeCompare(String(b[sortKey])) * sortDir);
+  }
+
+  function evidence(r) {
+    const p = r.media.length ? r.media.filter(m => m.kind === "photo").length : (r.fakeMedia || 0);
+    const v = r.media.filter(m => m.kind === "video").length;
+    return `📷${p}${v ? ` 🎬${v}` : ""}`;
+  }
+
+  function render() {
+    // 統計
+    const c = { "": all.length, pending: 0, forwarded: 0, closed: 0 };
+    all.forEach(r => c[r.status]++);
+    $("#stats").innerHTML = [["", "全部"], ["pending", "待處理"], ["forwarded", "已轉送"], ["closed", "結案"]]
+      .map(([k, l]) => `<button class="stat ${k}" data-s="${k}" aria-pressed="${fStatus === k}">${l}<b>${c[k]}</b></button>`).join("");
+    $("#stats").querySelectorAll(".stat").forEach(b => b.onclick = () => { fStatus = b.dataset.s; render(); });
+    // 縣市選單
+    const areas = [...new Set(all.map(r => r.district))].sort();
+    const fa = $("#f-area"), keep = fa.value;
+    fa.innerHTML = `<option value="">全部縣市</option>` + areas.map(a => `<option ${a === keep ? "selected" : ""}>${a}</option>`).join("");
+
+    const list = filtered();
+    $("#count").textContent = `顯示 ${list.length} 件`;
+    $("#empty").hidden = list.length > 0;
+    const dayAgo = Date.now() - 86400e3;
+    $("#rows").innerHTML = list.map(r => `<tr data-id="${r.id}" class="${r.id === selId ? "sel" : ""}">
+      <td class="id">${r.id}${new Date(r.receivedAt) > dayAgo && r.status === "pending" ? '<span class="new">新</span>' : ""}</td>
+      <td><span class="pill ${r.status}">${STATUS[r.status].label}</span></td>
+      <td>${TYPES[r.type].label}</td><td>${esc(r.district)}</td>
+      <td>${fmtTime(r.createdAt)}</td><td>${evidence(r)}</td><td class="desc">${esc(r.desc) || "—"}</td></tr>`).join("");
+    $("#rows").querySelectorAll("tr").forEach(tr => tr.onclick = () => openDetail(tr.dataset.id));
+
+    layer.clearLayers();
+    list.forEach(r => {
+      L.circleMarker([r.lat, r.lng], { radius: r.id === selId ? 11 : 8, color: "#fff", weight: 2, fillColor: COLORS[r.status], fillOpacity: .95 })
+        .bindTooltip(`${r.id}　${TYPES[r.type].label}　${STATUS[r.status].label}`)
+        .on("click", () => openDetail(r.id)).addTo(layer);
+    });
+    document.querySelectorAll("th[data-sort]").forEach(th => {
+      th.textContent = th.textContent.replace(/ [▲▼]$/, "") + (th.dataset.sort === sortKey ? (sortDir < 0 ? " ▼" : " ▲") : "");
+    });
+  }
+  document.querySelectorAll("th[data-sort]").forEach(th => th.onclick = () => {
+    if (sortKey === th.dataset.sort) sortDir = -sortDir; else { sortKey = th.dataset.sort; sortDir = 1; }
+    render();
+  });
+  ["#f-type", "#f-area", "#f-range"].forEach(s => $(s).onchange = render);
+  $("#f-q").oninput = render;
+
+  function mediaUrl(m) {
+    if (!urls.has(m.blob)) urls.set(m.blob, URL.createObjectURL(m.blob));
+    return urls.get(m.blob);
+  }
+
+  function openDetail(id) {
+    const r = all.find(x => x.id === id);
+    if (!r) return;
+    selId = id;
+    const d = $("#detail");
+    const mediaHtml = r.media.length
+      ? r.media.map((m, i) => `<figure>${m.kind === "photo" ? `<a href="${mediaUrl(m)}" target="_blank"><img src="${mediaUrl(m)}" alt="照片 ${i + 1}"></a>` : `<video src="${mediaUrl(m)}" controls playsinline></video>`}
+          <figcaption>${fmtTime(m.at, true)}${m.dur ? `．${m.dur} 秒` : ""}<br>SHA-256 ${m.hash ? m.hash.slice(0, 16) + "…" : "—"}</figcaption></figure>`).join("")
+      : Array.from({ length: r.fakeMedia || 0 }, (_, i) => `<figure><div class="ph">示意照片 ${i + 1}<br>（假資料）</div></figure>`).join("") || `<p style="color:var(--muted)">民眾未附照片</p>`;
+    const g = `https://www.google.com/maps?q=${r.lat},${r.lng}`;
+    d.innerHTML = `<h2>${r.id}<span class="pill ${r.status}">${STATUS[r.status].label}</span><button class="btn close" id="d-close">關閉 ✕</button></h2>
+      <dl class="kv">
+        <dt>類型</dt><dd>${TYPES[r.type].label}</dd>
+        <dt>縣市</dt><dd>${esc(r.district)}</dd>
+        <dt>現場時間</dt><dd>${fmtTime(r.createdAt, true)}</dd>
+        <dt>收件時間</dt><dd>${fmtTime(r.receivedAt, true)}</dd>
+        <dt>位置</dt><dd>${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}　<a href="${g}" target="_blank" rel="noopener">Google 地圖 ↗</a>
+          ${r.moved ? `<div class="warn">民眾有手動調整位置${r.gpsLat != null ? `（原始 GPS：${r.gpsLat.toFixed(5)}, ${r.gpsLng.toFixed(5)}）` : ""}</div>` : ""}</dd>
+        <dt>GPS 精準度</dt><dd>${r.acc != null ? `約 ${r.acc} 公尺` : "無"}</dd>
+        <dt>民眾說明</dt><dd>${esc(r.desc) || "（未填）"}</dd>
+        <dt>檢舉人</dt><dd style="color:var(--muted)">匿名（系統不收集）</dd>
+      </dl>
+      <h3>證據（已含時間、座標浮水印）</h3>
+      <div class="media">${mediaHtml}</div>
+      <h3>處理</h3>
+      <div class="actions">
+        <input id="d-note" placeholder="備註，例如：轉送彰化縣環保局">
+        ${r.status !== "forwarded" ? `<button class="btn primary" data-to="forwarded">標為「已轉送」</button>` : ""}
+        ${r.status !== "closed" ? `<button class="btn primary" data-to="closed">標為「結案」</button>` : ""}
+        ${r.status !== "pending" ? `<button class="btn" data-to="pending">退回「待處理」</button>` : ""}
+      </div>
+      <h3>處理紀錄（民眾查進度時看得到）</h3>
+      <ul class="hist">${(r.history || []).slice().reverse().map(h => `<li><b>${STATUS[h.status].label}</b> <span class="t">${fmtTime(h.at)}</span>${h.note ? `<br>${esc(h.note)}` : ""}</li>`).join("")}</ul>`;
+    d.classList.add("on");
+    d.scrollTop = 0;
+    $("#d-close").onclick = () => { d.classList.remove("on"); selId = null; render(); };
+    d.querySelectorAll("[data-to]").forEach(b => b.onclick = async () => {
+      const to = b.dataset.to;
+      const note = $("#d-note").value.trim() || (to === "forwarded" ? `轉送${r.district}環保局` : to === "closed" ? "已處理完畢" : "退回重新審查");
+      await Api.setStatus(r.id, to, note);
+      await load();
+      openDetail(r.id);
+    });
+    map.setView([r.lat, r.lng], Math.max(map.getZoom(), 13));
+    render();
+  }
+
+  async function load() { all = await Api.list(); render(); }
+
+  /* ---------- 匯出 ---------- */
+  function download(name, text, type) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  const stamp = () => new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  $("#exp-csv").onclick = () => {
+    const cols = ["案件編號", "狀態", "類型", "縣市", "緯度", "經度", "原始GPS緯度", "原始GPS經度", "GPS精準度(公尺)", "手動調整位置", "現場時間", "收件時間", "照片數", "影片數", "民眾說明", "處理紀錄", "Google地圖"];
+    const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = filtered().map(r => [
+      r.id, STATUS[r.status].label, TYPES[r.type].label, r.district, r.lat.toFixed(6), r.lng.toFixed(6),
+      r.gpsLat != null ? r.gpsLat.toFixed(6) : "", r.gpsLng != null ? r.gpsLng.toFixed(6) : "", r.acc ?? "", r.moved ? "是" : "否",
+      fmtTime(r.createdAt, true), fmtTime(r.receivedAt, true),
+      r.media.length ? r.media.filter(m => m.kind === "photo").length : (r.fakeMedia || 0), r.media.filter(m => m.kind === "video").length,
+      r.desc, (r.history || []).map(h => `${fmtTime(h.at)} ${STATUS[h.status].label} ${h.note || ""}`).join("；"),
+      `https://www.google.com/maps?q=${r.lat},${r.lng}`,
+    ].map(q).join(","));
+    download(`汙染檢舉案件_${stamp()}.csv`, "﻿" + [cols.map(q).join(","), ...rows].join("\r\n"), "text/csv;charset=utf-8");
+  };
+  $("#exp-geo").onclick = () => {
+    const fc = { type: "FeatureCollection", features: filtered().map(r => ({
+      type: "Feature", geometry: { type: "Point", coordinates: [r.lng, r.lat] },
+      properties: { id: r.id, status: STATUS[r.status].label, type: TYPES[r.type].label, district: r.district, createdAt: r.createdAt, receivedAt: r.receivedAt, desc: r.desc },
+    })) };
+    download(`汙染檢舉案件_${stamp()}.geojson`, JSON.stringify(fc, null, 1), "application/geo+json");
+  };
+
+  $("#btn-refresh").onclick = load;
+  $("#btn-reset").onclick = async () => {
+    if (!confirm("清除所有案件（含民眾端手機上的紀錄）並重新產生假資料？")) return;
+    await resetDemo(); selId = null; $("#detail").classList.remove("on"); await load();
+  };
+  // 民眾端在另一個分頁送出時，自動更新
+  setInterval(() => { if (!document.hidden) load(); }, 8000);
+  load();
+})();
+</script>
+</body>
+</html>
